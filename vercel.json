@@ -1,5 +1,5 @@
 {
-  "regions": ["bom1"],
+  "regions": ["iad1"],
   "rewrites": [
     { "source": "/playlist.m3u", "destination": "/api?a=playlist" },
     { "source": "/playlist", "destination": "/api?a=playlist" },
