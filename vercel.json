@@ -1,9 +1,9 @@
 {
-  "regions": ["iad1"],
   "rewrites": [
     { "source": "/playlist.m3u", "destination": "/api?a=playlist" },
     { "source": "/playlist", "destination": "/api?a=playlist" },
     { "source": "/play", "destination": "/api?a=play" },
+    { "source": "/epg.xml", "destination": "/api?a=epg" },
     { "source": "/check", "destination": "/api?a=check" },
     { "source": "/info", "destination": "/api?a=info" }
   ],
