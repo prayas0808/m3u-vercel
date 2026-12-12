@@ -5,30 +5,35 @@ const uaOf = c => c.ua || ('Mozilla/5.0 (QtEmbedded; U; Linux; C) AppleWebKit/53
 const urlOf = r => ((r && r.cmd) || '').replace(/^(ffmpeg|ffrt\d?|auto)\s+/, '').trim();
 let TOK = { t: '', exp: 0 };
 let PLC = { text: '', exp: 0 };
-let BLOCK = 0;
 
 async function call(c, token, qs) {
-  if (Date.now() < BLOCK) throw new Error('Portal is rate-limiting; paused for ' + Math.ceil((BLOCK - Date.now()) / 60000) + ' more minutes');
   const base = c.portal.trim().replace(/\/+$/, '').replace(/\/c$/, '') + '/server/load.php';
-  const h = { 'User-Agent': uaOf(c), 'X-User-Agent': 'Model: ' + c.model + '; Link: WiFi', Accept: '*/*',
-    Cookie: 'mac=' + c.mac + '; stb_lang=en; timezone=GMT' };
+  const h = {
+    'User-Agent': uaOf(c),
+    'X-User-Agent': 'Model: ' + c.model + '; Link: WiFi',
+    Accept: '*/*',
+    Cookie: 'mac=' + c.mac + '; stb_lang=en; timezone=GMT'
+  };
   if (token) h.Authorization = 'Bearer ' + token;
-  const r = await fetch(base + '?' + qs + '&JsHttpRequest=1-xml', { headers: h });
+  const r = await fetch(base + '?' + qs + '&JsHttpRequest=1-xml', {
+    headers: h,
+    signal: AbortSignal.timeout(10000)
+  });
   const t = await r.text();
-  if (r.status === 429) {
-    const ra = parseInt(r.headers.get('retry-after') || '600', 10);
-    BLOCK = Date.now() + Math.min(isNaN(ra) ? 600 : ra, 3600) * 1000;
-  }
-  try { return JSON.parse(t).js; } catch (x) {
+  try {
+    return JSON.parse(t).js;
+  } catch (x) {
     const ra = r.headers.get('retry-after');
     throw new Error('Portal replied HTTP ' + r.status + (ra ? ' (retry after ' + ra + 's)' : '') + ': ' + t.slice(0, 120).replace(/\s+/g, ' '));
   }
 }
+
 function profileQs(c) {
   return 'type=stb&action=get_profile&hd=1&auth_second_step=0&client_type=STB&num_banks=2&video_out=hdmi&stb_type=' + e(c.model)
     + (c.sn ? '&sn=' + e(c.sn) : '') + (c.did ? '&device_id=' + e(c.did) : '')
     + (c.did2 ? '&device_id2=' + e(c.did2) : '') + (c.sig ? '&signature=' + e(c.sig) : '');
 }
+
 async function auth(c, force) {
   if (!force && TOK.t && Date.now() < TOK.exp) return TOK.t;
   const h = await call(c, '', 'type=stb&action=handshake&token=');
@@ -38,25 +43,33 @@ async function auth(c, force) {
   TOK = { t: token, exp: Date.now() + 15 * 60 * 1000 };
   return token;
 }
+
 async function api(c, qs) {
   let token = await auth(c);
-  try { return await call(c, token, qs); }
-  catch (x) {
-    if (!/Authorization failed|HTTP 401|HTTP 403/i.test(x.message)) throw x;
+  try {
+    return await call(c, token, qs);
+  } catch (x) {
+    if (!/Authorization failed|HTTP 401/i.test(x.message)) throw x;
     token = await auth(c, true);
     return await call(c, token, qs);
   }
 }
+
 async function channels(c) {
   const g = await api(c, 'type=itv&action=get_genres');
-  const gm = {}; (Array.isArray(g) ? g : []).forEach(x => { gm[x.id] = x.title; });
+  const gm = {};
+  (Array.isArray(g) ? g : []).forEach(x => { gm[x.id] = x.title; });
   const r = await api(c, 'type=itv&action=get_all_channels');
   return { gm, data: (r && r.data) || [] };
 }
+
 async function makeLink(c, cmd) {
   const q = 'type=itv&action=create_link&forced_title=&disable_ad=0&download=0&series=&cmd=' + e(cmd);
   let url = urlOf(await api(c, q));
-  if (!/^https?:\/\//.test(url)) { const t = await auth(c, true); url = urlOf(await call(c, t, q)); }
+  if (!/^https?:\/\//.test(url)) {
+    const t = await auth(c, true);
+    url = urlOf(await call(c, t, q));
+  }
   if (!/^https?:\/\//.test(url)) throw new Error('Portal returned no stream link');
   return url;
 }
@@ -64,10 +77,20 @@ async function makeLink(c, cmd) {
 module.exports = async (req, res) => {
   const txt = { 'Content-Type': 'text/plain; charset=utf-8' };
   const send = (s, b, h) => { res.writeHead(s, h || txt); res.end(b); };
-  const c = { portal: E.STALKER_PORTAL, mac: E.STALKER_MAC, key: E.STALKER_KEY,
-    sn: E.STALKER_SN || '', did: E.STALKER_DID || '', did2: E.STALKER_DID2 || '',
-    sig: E.STALKER_SIG || '', model: E.STALKER_MODEL || 'MAG270', ua: E.STALKER_UA || '' };
-  if (!c.portal || !c.mac || !c.key) return send(500, 'Set STALKER_PORTAL, STALKER_MAC and STALKER_KEY in Vercel environment variables, then redeploy.');
+  const c = {
+    portal: E.STALKER_PORTAL,
+    mac: E.STALKER_MAC,
+    key: E.STALKER_KEY,
+    sn: E.STALKER_SN || '',
+    did: E.STALKER_DID || '',
+    did2: E.STALKER_DID2 || '',
+    sig: E.STALKER_SIG || '',
+    model: E.STALKER_MODEL || 'MAG270',
+    ua: E.STALKER_UA || ''
+  };
+  if (!c.portal || !c.mac || !c.key) {
+    return send(500, 'Set STALKER_PORTAL, STALKER_MAC and STALKER_KEY in Vercel environment variables, then redeploy.');
+  }
   const q = req.query || {};
   if (q.key !== c.key) return send(401, 'Invalid key');
   const origin = 'https://' + (req.headers['x-forwarded-host'] || req.headers.host);
@@ -82,9 +105,11 @@ module.exports = async (req, res) => {
         try {
           const r = await api(c, qs);
           const keep = {};
-          if (r && typeof r === 'object') Object.keys(r).forEach(k => {
-            if (/expir|end|date|tariff|status|created/i.test(k) && !/pass/i.test(k)) keep[k] = r[k];
-          });
+          if (r && typeof r === 'object') {
+            Object.keys(r).forEach(k => {
+              if (/expir|end|date|tariff|status|created/i.test(k) && !/pass/i.test(k)) keep[k] = r[k];
+            });
+          }
           out[name] = keep;
         } catch (x) { out[name] = 'failed: ' + x.message; }
       }
@@ -116,7 +141,7 @@ module.exports = async (req, res) => {
     }
     return send(404, 'Use /check, /info or /playlist.m3u with ?key=YOUR_KEY');
   } catch (x) {
-    console.error('ERR ' + q.a + ' ' + x.message);
+    console.error('ERR ' + (q.a || 'unknown') + ' ' + x.message);
     return send(500, 'Error: ' + x.message);
   }
 };
